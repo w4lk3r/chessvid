@@ -2,6 +2,7 @@
 No narration, no captions required. Use for puzzles, social posts, chat replies."""
 from __future__ import annotations
 
+import shutil
 import subprocess
 from dataclasses import dataclass
 
@@ -9,7 +10,8 @@ import chess
 from PIL import Image, ImageDraw
 
 from .board import AnimMove, apply_anim_to_dict, dict_from_board, resolve_moves, sq_xy
-from .render import DEFAULT_THEME, cell_center, draw_piece, render_board_only
+from .render import (DEFAULT_THEME, DEJA, cell_center, draw_piece, font,
+                     render_board_only)
 
 
 @dataclass
@@ -25,15 +27,43 @@ def ease(t: float) -> float:
     return t * t * (3 - 2 * t)
 
 
-def draw_moving(img, origin, sq, moving, theme=DEFAULT_THEME):
-    """Repaint origin/destination squares, then draw sliding pieces."""
+def draw_moving(img, origin, sq, moving, theme=DEFAULT_THEME, highlights=()):
+    """Repaint origin/destination squares, then draw sliding pieces.
+    Highlights, coordinate labels, and the board border on repainted squares
+    are redrawn so they don't blink out during the slide."""
     d = ImageDraw.Draw(img)
+    hl = set(highlights)
     for piece, frm, to, prog in moving:
         for s in (frm, to):
             f, r = sq_xy(s)
             x, y = origin[0] + f * sq, origin[1] + (7 - r) * sq
             d.rectangle([x, y, x + sq - 1, y + sq - 1],
                         fill=theme.light if (f + r) % 2 else theme.dark)
+            if s in hl:
+                if img.mode == "RGBA":
+                    ov = Image.new("RGBA", img.size, (0, 0, 0, 0))
+                    ImageDraw.Draw(ov).rectangle(
+                        [x, y, x + sq - 1, y + sq - 1], fill=theme.highlight)
+                    img.alpha_composite(ov)
+                    d = ImageDraw.Draw(img)
+                d.rectangle([x + 2, y + 2, x + sq - 3, y + sq - 3],
+                            outline=theme.accent, width=4)
+            cf = font(DEJA, max(13, sq // 5))
+            if r == 0:
+                d.text((x + sq - sq // 5, y + sq - sq // 4),
+                       "abcdefgh"[f], font=cf, fill=(90, 90, 90))
+            if f == 0:
+                d.text((x + 5, y + 4), str(r + 1), font=cf, fill=(90, 90, 90))
+            bx0, by0 = origin
+            bx1, by1 = origin[0] + sq * 8 - 1, origin[1] + sq * 8 - 1
+            if x == bx0:
+                d.line([bx0, y, bx0, y + sq - 1], fill=(90, 110, 80), width=3)
+            if x + sq - 1 == bx1:
+                d.line([bx1, y, bx1, y + sq - 1], fill=(90, 110, 80), width=3)
+            if y == by0:
+                d.line([x, by0, x + sq - 1, by0], fill=(90, 110, 80), width=3)
+            if y + sq - 1 == by1:
+                d.line([x, by1, x + sq - 1, by1], fill=(90, 110, 80), width=3)
     for piece, frm, to, prog in moving:
         x1, y1 = cell_center(origin, sq, *sq_xy(frm))
         x2, y2 = cell_center(origin, sq, *sq_xy(to))
@@ -109,7 +139,7 @@ def render_clip(start: chess.Board, move_strs: list[str], out_path: str,
                                 arrows=arrows if last or not st.moving else (),
                                 label=label, eval_score=eval_arg)
         if st.moving:
-            draw_moving(img, (bar_w, 0), sq, st.moving)
+            draw_moving(img, (bar_w, 0), sq, st.moving, highlights=highlights)
         frames.append(img.convert("RGB"))
     if out_path.lower().endswith(".png"):
         frames[-1].save(out_path)
@@ -117,6 +147,10 @@ def render_clip(start: chess.Board, move_strs: list[str], out_path: str,
         frames[0].save(out_path, save_all=True, append_images=frames[1:],
                        duration=int(1000 / fps), loop=0, optimize=True)
     else:
+        if not shutil.which("ffmpeg"):
+            raise RuntimeError(
+                "ffmpeg not found on PATH. Install ffmpeg "
+                "(e.g. `apt install ffmpeg` / `brew install ffmpeg`) and retry.")
         h = frames[0].height
         proc = subprocess.Popen(
             ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",

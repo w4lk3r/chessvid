@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from dataclasses import dataclass
 
 from PIL import Image, ImageDraw, ImageFont
@@ -61,7 +62,13 @@ _font_cache: dict = {}
 def font(path: str, size: int) -> ImageFont.FreeTypeFont:
     key = (path, size)
     if key not in _font_cache:
-        _font_cache[key] = ImageFont.truetype(path, size)
+        try:
+            _font_cache[key] = ImageFont.truetype(path, size)
+        except OSError:
+            raise RuntimeError(
+                f"font not found: {path}. Install Noto Sans CJK + DejaVu Sans, "
+                f"or set CHESSVID_FONT_CJK / CHESSVID_FONT_CJK_BOLD / "
+                f"CHESSVID_FONT_PIECES to font file paths.") from None
     return _font_cache[key]
 
 
@@ -133,16 +140,41 @@ def draw_board(img: Image.Image, board_dict: dict, origin=(36, 36), sq: int = 81
     return img
 
 
+_NO_LINE_START = "，。：；、！？）」』】》…’”·,.!?;:%)"
+_UNIT_RE = re.compile(r"\s+|[A-Za-z0-9][A-Za-z0-9_\-+#=./'’]*[!?]*|.", re.S)
+
+
 def wrap_text(d, text: str, fnt, max_w: int) -> list[str]:
-    lines, cur = [], ""
-    for ch in text:
-        if d.textlength(cur + ch, font=fnt) > max_w and cur and ch not in "，。：；、！？）":
-            lines.append(cur)
-            cur = ch
-        else:
-            cur += ch
-    if cur:
-        lines.append(cur)
+    """Wrap mixed CJK/Latin text without splitting Latin words or SAN tokens
+    (12.Nd5!! stays whole), respecting explicit newlines and line-start
+    punctuation prohibition (issue #10)."""
+    lines: list[str] = []
+    for para in text.split("\n"):
+        cur = ""
+        for unit in _UNIT_RE.findall(para):
+            if unit.isspace():
+                if cur and not cur.endswith(" "):
+                    cur += " "
+                continue
+            if cur.strip() and d.textlength(cur + unit, font=fnt) > max_w \
+                    and unit[0] not in _NO_LINE_START:
+                lines.append(cur.rstrip())
+                cur = ""
+            if d.textlength(unit, font=fnt) > max_w:
+                # Single token wider than the panel: char-split as last resort.
+                for ch in unit:
+                    if cur and d.textlength(cur + ch, font=fnt) > max_w \
+                            and ch not in _NO_LINE_START:
+                        lines.append(cur.rstrip())
+                        cur = ch
+                    else:
+                        cur += ch
+            else:
+                cur += unit
+        if cur.strip():
+            lines.append(cur.rstrip())
+        elif not para:
+            lines.append("")
     return lines
 
 
@@ -332,18 +364,38 @@ def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
         d.text((px, y), line, font=font(CJK_B, 40), fill=theme.ink)
         y += 52
     y += 6
-    nota_font = font(CJK, 17)
-    for size in (25, 23, 21, 19, 17):
-        nota_font = font(CJK, size)
-        if d.textlength(seg.notation, font=nota_font) <= LESSON_W - px - 64:
+    if seg.notation and seg.notation.strip():
+        nota_max_w = LESSON_W - px - 64
+        nota_font = font(CJK, 17)
+        for size in (25, 23, 21, 19, 17):
+            nota_font = font(CJK, size)
+            if d.textlength(seg.notation, font=nota_font) <= nota_max_w:
+                break
+        nota_lines = ([seg.notation]
+                      if d.textlength(seg.notation, font=nota_font) <= nota_max_w
+                      else _wrap_tokens(d, seg.notation, nota_font, nota_max_w))
+        line_step = nota_font.size + 12
+        pill_w = min(LESSON_W - px - 36,
+                     max(d.textlength(ln, font=nota_font) for ln in nota_lines) + 28)
+        pill_h = 14 + len(nota_lines) * line_step
+        d.rounded_rectangle([px, y, px + pill_w, y + pill_h], 10, fill=theme.panel)
+        ty = y + 7 + line_step / 2
+        for ln in nota_lines:
+            d.text((px + 14, ty), ln, font=nota_font, anchor="lm",
+                   fill=(250, 248, 240))
+            ty += line_step
+        y += pill_h + 22
+    # Shrink caption so it clears the teacher avatar (top ~y=476) when possible.
+    cap_font, cap_step, cap_lines = font(CJK, 30), 44, []
+    for size in (30, 28, 26, 24, 22):
+        cap_font = font(CJK, size)
+        cap_step = int(size * 1.47)
+        cap_lines = wrap_text(d, seg.caption, cap_font, LESSON_W - px - 36)
+        if y + len(cap_lines) * cap_step <= 472:
             break
-    d.rounded_rectangle([px, y, px + d.textlength(seg.notation, font=nota_font) + 28, y + 44],
-                        10, fill=theme.panel)
-    d.text((px + 14, y + 7), seg.notation, font=nota_font, fill=(250, 248, 240))
-    y += 66
-    for line in wrap_text(d, seg.caption, font(CJK, 30), LESSON_W - px - 36):
-        d.text((px, y), line, font=font(CJK, 30), fill=(52, 62, 58))
-        y += 44
+    for line in cap_lines:
+        d.text((px, y), line, font=cap_font, fill=(52, 62, 58))
+        y += cap_step
     d.text((px, LESSON_H - 44), f"{seg_idx + 1} / {total}",
            font=font(CJK, 20), fill=(140, 140, 135))
     return img
