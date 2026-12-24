@@ -1,0 +1,6 @@
+{
+  "comment": "Layer 1 example: ./chessvid.sh clip --pgn examples/rodrigue.pgn --from-ply 22 --to-ply 25 --label '12.Nd5!! exd5 13.exd5+' --highlights d5 --arrows c3d5 --out nd5.gif",
+  "from_ply": 22,
+  "to_ply": 25,
+  "label": "12.Nd5!! exd5 13.exd5+"
+}

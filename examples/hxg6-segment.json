@@ -1,0 +1,14 @@
+{
+  "title": "突破口：Rxe6!!",
+  "notation": "1. Rxe6!!",
+  "spoken": "所以突破口就是 e 六。车吃 e 六！这不是赌博式的弃子，而是在逼那个过载的防守者做选择。",
+  "caption": "突破口就是 e6：车吃 e6！这不是赌博式的弃子，而是在逼过载的防守者做选择。",
+  "fen": "rn1q1rk1/1p2npp1/2pbp1p1/p5B1/P1BP4/2N5/1PP2PPP/R2QR1K1 w - - 0 1",
+  "moves": [
+    "e1e6"
+  ],
+  "highlights": [
+    "e6"
+  ],
+  "arrows": []
+}

@@ -1,0 +1,23 @@
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install deps
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg stockfish fonts-noto-cjk fonts-dejavu-core
+          pip install -r requirements.txt
+      - name: Run tests
+        run: python tests/test_toolkit.py
+      - name: Validate example plan
+        run: PYTHONPATH=. python -m chessvid validate examples/rodrigue-plan.json
+      - name: Smoke-render a clip
+        run: |
+          PYTHONPATH=. python -m chessvid clip --pgn examples/rodrigue.pgn \
+            --from-ply 22 --to-ply 26 --eval-bar --out /tmp/nd5.gif
+          test -s /tmp/nd5.gif

@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+work-*/
+*_work/
+eval-cache.json
+*.mp4
+*.gif
+!docs/assets/*.gif
+.DS_Store
