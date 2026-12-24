@@ -8,8 +8,11 @@ A segment is plain data (JSON-able):
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import os
+import shutil
 import struct
 import subprocess
 import wave
@@ -87,13 +90,23 @@ def synth_tts(text: str, out_mp3: str, voice: str = DEFAULT_VOICE_ZH,
     2. The Muse `tts` CLI, if present (the environment this was built in).
     Otherwise raise with guidance; use --silent to render without narration.
     """
-    if os.path.exists(out_mp3):
-        return out_mp3
+    # Cache is keyed by content: editing narration or reordering segments
+    # must never silently reuse stale audio (issue #9).
+    digest = hashlib.sha256(
+        f"{text}\0{voice}\0{language}\0{speed}".encode()).hexdigest()
+    manifest = out_mp3 + ".json"
+    if os.path.exists(out_mp3) and os.path.exists(manifest):
+        try:
+            if json.load(open(manifest)).get("sha256") == digest:
+                return out_mp3
+        except Exception:
+            pass
     template = os.environ.get("CHESSVID_TTS_CMD")
     if template:
         import shlex
-        cmd = shlex.split(template.format(voice=voice, language=language,
-                                          speed=speed, output=out_mp3))
+        # Split first, substitute per token: paths with spaces stay intact.
+        cmd = [tok.format(voice=voice, language=language, speed=speed,
+                          output=out_mp3) for tok in shlex.split(template)]
     elif os.path.exists("/opt/hatch/bin/tts"):
         cmd = ["/opt/hatch/bin/tts", "speak", "--voice", voice,
                "--language", language, "--speed", str(speed),
@@ -102,10 +115,43 @@ def synth_tts(text: str, out_mp3: str, voice: str = DEFAULT_VOICE_ZH,
         raise RuntimeError(
             "No TTS backend found. Set CHESSVID_TTS_CMD (see README) "
             "or render with --silent.")
-    r = subprocess.run(cmd, input=text, capture_output=True, text=True)
+    try:
+        r = subprocess.run(cmd, input=text, capture_output=True, text=True)
+    except FileNotFoundError:
+        raise RuntimeError(
+            f"TTS executable not found: {cmd[0]!r}. Check CHESSVID_TTS_CMD "
+            f"or render with --silent.") from None
     if r.returncode != 0 or not os.path.exists(out_mp3):
         raise RuntimeError(f"TTS failed: {r.stdout[-300:]} {r.stderr[-300:]}")
+    with open(manifest, "w") as f:
+        json.dump({"sha256": digest, "voice": voice, "language": language,
+                   "speed": speed}, f)
     return out_mp3
+
+
+def require_ffmpeg() -> str:
+    path = shutil.which("ffmpeg")
+    if not path:
+        raise RuntimeError(
+            "ffmpeg not found on PATH. Install ffmpeg "
+            "(e.g. `apt install ffmpeg` / `brew install ffmpeg`) and retry.")
+    return path
+
+
+def move_windows(dur: float, n_moves: int) -> list[tuple[float, float]]:
+    """Animation windows for n moves inside a segment of `dur` seconds.
+
+    Windows never overlap, never exceed the segment, and always leave a
+    final-position hold (so the end position + arrows are reached) — even
+    for very short segments or many moves (issue #9)."""
+    if n_moves <= 0:
+        return []
+    head = min(0.5, dur * 0.15)
+    tail = min(0.4, dur * 0.2)
+    span = max(0.05, dur - head - tail)
+    slot = span / n_moves
+    win = min(0.75, slot * 0.9)
+    return [(head + slot * k, head + slot * k + win) for k in range(n_moves)]
 
 
 def _wav_samples(mp3: str, workdir: str) -> tuple[list, float]:
@@ -144,11 +190,18 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
             samples = [0] * int(dur * sr)
         seg_samples.append(samples)
         durations.append(PAD_HEAD + dur + PAD_TAIL)
+    # Quantize to whole frames so video frames, WAV samples, timeline
+    # timestamps, and loudness sampling agree exactly (issue #9 drift).
+    frame_counts = [max(1, round(d * fps)) for d in durations]
+    durations = [n / fps for n in frame_counts]
     total = sum(durations)
 
     flat: list[int] = []
-    for samples in seg_samples:
-        flat += [0] * int(PAD_HEAD * sr) + samples + [0] * int(PAD_TAIL * sr)
+    for samples, dur in zip(seg_samples, durations):
+        target = round(dur * sr)
+        seg_flat = [0] * round(PAD_HEAD * sr) + samples
+        seg_flat = seg_flat[:target] + [0] * max(0, target - len(seg_flat))
+        flat += seg_flat
     narration = os.path.join(workdir, "narration.wav")
     with wave.open(narration, "wb") as w:
         w.setnchannels(1)
@@ -208,13 +261,8 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
         if seg_scores is not None:
             entry["evals"] = [s.label for s in seg_scores[si]]
         timeline.append(entry)
-        windows = []
-        if rs.anim:
-            span = max(0.1, dur - 1.1)
-            for k in range(len(rs.anim)):
-                start = 0.5 + span * k / len(rs.anim)
-                windows.append((start, start + 0.75))
-        for fi in range(int(dur * fps)):
+        windows = move_windows(dur, len(rs.anim))
+        for fi in range(frame_counts[si]):
             t = fi / fps
             step, anim_prog = 0, None
             for k, (a, b) in enumerate(windows):
@@ -229,7 +277,8 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                 frame = base.copy()
                 if anim_prog is not None and mv:
                     draw_moving(frame, lay.board_origin, lay.sq,
-                                moving_pieces(board_dict, mv, anim_prog))
+                                moving_pieces(board_dict, mv, anim_prog),
+                                highlights=rs.seg.highlights)
             if seg_scores is not None:
                 scores = seg_scores[si]
                 if anim_prog is not None and step < len(scores) - 1:

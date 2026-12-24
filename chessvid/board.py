@@ -7,13 +7,18 @@ Moves may be given as UCI ("c3d5", "e7e8q") or SAN ("Nd5", "O-O", "exd5+").
 from __future__ import annotations
 
 import io
+import logging
 import re
 from dataclasses import dataclass, field
 
 import chess
 import chess.pgn
 
+# python-chess logs parse errors to stderr; we surface them as ValueError.
+logging.getLogger("chess.pgn").setLevel(logging.CRITICAL)
+
 UCI_RE = re.compile(r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+SQUARE_RE = re.compile(r"^[a-h][1-8]$")
 
 
 def sq_xy(sq: str) -> tuple[int, int]:
@@ -75,11 +80,25 @@ def resolve_moves(board: chess.Board, move_strs: list[str]) -> tuple[list[AnimMo
     return anim, work
 
 
-def board_at_ply(pgn_text: str, ply: int) -> tuple[chess.Board, dict]:
-    """Board after `ply` half-moves of a PGN (ply 0 = starting position)."""
+def parse_pgn(pgn_text: str) -> chess.pgn.Game:
+    """Parse a PGN, failing loud on any error (Invariant #2).
+
+    chess.pgn.read_game records illegal SAN in game.errors and silently
+    truncates the mainline; a truncated score must never render as if it
+    were the whole game."""
+    if not pgn_text or not pgn_text.strip():
+        raise ValueError("could not parse PGN: empty input")
     game = chess.pgn.read_game(io.StringIO(pgn_text))
     if game is None:
         raise ValueError("could not parse PGN")
+    if game.errors:
+        raise ValueError(f"PGN parse error: {game.errors[0]}")
+    return game
+
+
+def board_at_ply(pgn_text: str, ply: int) -> tuple[chess.Board, dict]:
+    """Board after `ply` half-moves of a PGN (ply 0 = starting position)."""
+    game = parse_pgn(pgn_text)
     board = game.board()
     moves = list(game.mainline_moves())
     if ply < 0 or ply > len(moves):
@@ -90,7 +109,7 @@ def board_at_ply(pgn_text: str, ply: int) -> tuple[chess.Board, dict]:
 
 
 def pgn_sans(pgn_text: str) -> list[str]:
-    game = chess.pgn.read_game(io.StringIO(pgn_text))
+    game = parse_pgn(pgn_text)
     board = game.board()
     sans = []
     for move in game.mainline_moves():

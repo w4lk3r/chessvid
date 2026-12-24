@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 
 import chess
 
-from .board import board_at_ply
+from .board import SQUARE_RE, board_at_ply
 from .render import LAYOUTS
 from .segment import (ResolvedSegment, Segment, estimate_seconds, render_segments,
                       resolve_segment)
@@ -81,6 +81,14 @@ class Plan:
             est += secs + 0.9
             if not seg.title:
                 errors.append(f"segment {i+1}: missing title")
+            for h in seg.highlights:
+                if not SQUARE_RE.match(str(h)):
+                    errors.append(f"segment {i+1} '{seg.title}': invalid "
+                                  f"highlight square {h!r}")
+            for a in seg.arrows:
+                if len(a) != 2 or not all(SQUARE_RE.match(str(x)) for x in a):
+                    errors.append(f"segment {i+1} '{seg.title}': invalid "
+                                  f"arrow {a!r} (expected [from, to] squares)")
             if seg.spoken and secs > 30:
                 warnings.append(f"segment {i+1} '{seg.title}': narration ~{secs:.0f}s, "
                                 f"consider splitting (one idea per segment)")

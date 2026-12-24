@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import os
 import sys
 
@@ -27,19 +28,31 @@ def _split(s: str) -> list[str]:
 
 def cmd_clip(args) -> int:
     if args.pgn:
+        if args.to_ply is None:
+            raise SystemExit("clip --pgn requires --to-ply "
+                             "(refusing to guess the move range)")
         pgn_text = open(args.pgn).read()
+        sans = pgn_sans(pgn_text)
+        if not (0 <= args.from_ply < args.to_ply <= len(sans)):
+            raise SystemExit(
+                f"ply range {args.from_ply}..{args.to_ply} out of range "
+                f"for a {len(sans)}-ply game (need 0 <= from < to <= {len(sans)})")
         board, _ = board_at_ply(pgn_text, args.from_ply)
-        sans = pgn_sans(pgn_text)[args.from_ply:args.to_ply]
-        moves = sans
+        moves = sans[args.from_ply:args.to_ply]
     else:
         board = chess.Board(args.fen) if args.fen else chess.Board()
         moves = _split(args.moves)
     arrows = []
     for a in _split(args.arrows):
-        if len(a) == 4:
-            arrows.append((a[:2], a[2:]))
+        if not re.fullmatch(r"[a-h][1-8][a-h][1-8]", a):
+            raise SystemExit(f"malformed arrow {a!r}: expected e.g. 'c3d5'")
+        arrows.append((a[:2], a[2:]))
+    highlights = _split(args.highlights)
+    for h in highlights:
+        if not re.fullmatch(r"[a-h][1-8]", h):
+            raise SystemExit(f"malformed highlight square {h!r}: expected e.g. 'd5'")
     result = render_clip(board, moves, args.out, fps=args.fps, size=args.size,
-                         label=args.label, highlights=_split(args.highlights),
+                         label=args.label, highlights=highlights,
                          arrows=arrows, move_seconds=args.move_seconds,
                          eval_bar=args.eval_bar, eval_depth=args.eval_depth)
     print(json.dumps(result, ensure_ascii=False))
@@ -77,11 +90,13 @@ def cmd_plan(args) -> int:
         return 1
     workdir = args.workdir or (os.path.splitext(args.out)[0] + "_work")
     layout = args.layout or plan.meta.get("layout", "horizontal")
+    render_kwargs = {}
+    if args.eval_depth is not None:  # else plan.meta.eval_depth applies
+        render_kwargs["eval_depth"] = args.eval_depth
     timeline = plan.render(args.out, workdir, use_tts=not args.silent,
                            audio_dir=args.audio_dir,
                            eval_bar=True if args.eval_bar else plan.meta.get("eval_bar", False),
-                           eval_depth=args.eval_depth,
-                           layout=layout)
+                           layout=layout, **render_kwargs)
     print(json.dumps({"path": args.out, "layout": layout, "segments": len(timeline),
                       "seconds": timeline[-1]["end"] if timeline else 0,
                       "chapters": os.path.join(workdir, "chapters.txt")},
@@ -97,7 +112,7 @@ def main(argv=None) -> int:
     c.add_argument("--fen", default="")
     c.add_argument("--pgn", default="")
     c.add_argument("--from-ply", type=int, default=0)
-    c.add_argument("--to-ply", type=int, default=0)
+    c.add_argument("--to-ply", type=int, default=None)
     c.add_argument("--moves", default="", help="UCI or SAN, space separated")
     c.add_argument("--out", required=True)
     c.add_argument("--label", default="")
@@ -134,7 +149,8 @@ def main(argv=None) -> int:
                     help="reuse seg{i}.mp3 narration from a previous render")
     pl.add_argument("--workdir", default="")
     pl.add_argument("--eval-bar", action="store_true")
-    pl.add_argument("--eval-depth", type=int, default=16)
+    pl.add_argument("--eval-depth", type=int, default=None,
+                    help="default: plan meta eval_depth, else 16")
     pl.add_argument("--layout", choices=("horizontal", "vertical"), default=None,
                     help="16:9 horizontal (1280x720) or 9:16 vertical (1080x1920)")
     pl.set_defaults(fn=cmd_plan)

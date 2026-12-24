@@ -16,17 +16,16 @@ from dataclasses import dataclass
 import chess
 import chess.engine
 
-_CANDIDATES = [
-    os.environ.get("CHESSVID_STOCKFISH", ""),
-    "/usr/games/stockfish",
-    "/usr/local/bin/stockfish",
-    "/opt/homebrew/bin/stockfish",
-    shutil.which("stockfish") or "",
-]
-
-
 def find_stockfish() -> str | None:
-    for path in _CANDIDATES:
+    # Resolved at call time so env changes after import are honoured.
+    candidates = [
+        os.environ.get("CHESSVID_STOCKFISH", ""),
+        shutil.which("stockfish") or "",
+        "/usr/games/stockfish",
+        "/usr/local/bin/stockfish",
+        "/opt/homebrew/bin/stockfish",
+    ]
+    for path in candidates:
         if path and os.path.isfile(path) and os.access(path, os.X_OK):
             return path
     return None
@@ -57,7 +56,7 @@ class EvalScore:
         if self.mate is not None:
             return f"M{self.mate}" if self.mate > 0 else f"-M{abs(self.mate)}"
         v = (self.cp or 0) / 100
-        return f"{v:+.1f}" if v else "0.0"
+        return "0.0" if round(v, 1) == 0 else f"{v:+.1f}"
 
     def to_dict(self) -> dict:
         return {"cp": self.cp, "mate": self.mate, "depth": self.depth,
