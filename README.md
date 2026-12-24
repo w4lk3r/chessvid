@@ -53,10 +53,12 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # Layer 2 — one narrated explainer segment from a JSON spec
 ./chessvid.sh segment examples/nd5-segment.json --eval-bar --out segment.mp4
 ./chessvid.sh segment examples/nd5-segment.json --silent --out segment.mp4
+./chessvid.sh segment examples/nd5-segment.json --silent --eval-bar --layout vertical --out short.mp4
 
-# Layer 3 — validate a whole-game plan, then render it
+# Layer 3 — validate a whole-game plan, then render it (16:9 or 9:16 vertical)
 ./chessvid.sh validate examples/rodrigue-plan.json
 ./chessvid.sh plan examples/rodrigue-plan.json --eval-bar --out full.mp4
+./chessvid.sh plan examples/rodrigue-plan.json --eval-bar --layout vertical --out full-vertical.mp4
 ```
 
 `pip install .` also works and provides a `chessvid` console command.
@@ -85,12 +87,13 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - Optional `fen` restarts a segment from a declared position (branch/reset);
   the validator warns when it differs from the previous segment's end.
 
-**Plan** — `meta` (title / language / voice / target duration / `eval_bar`) +
-`pgn` or `fen` + an ordered `segments` list. The validator checks illegal
-moves, segment continuity, narration length, caption overflow, too many
-animated moves per segment, and total duration vs target — before any
-rendering or TTS spend. Rendering emits MP4 + `timeline.json` + `chapters.txt`.
-See [examples/rodrigue-plan.json](examples/rodrigue-plan.json) for a complete
+**Plan** — `meta` (title / language / voice / target duration / `eval_bar` /
+`layout`: `"horizontal"` 1280×720 or `"vertical"` 1080×1920) + `pgn` or `fen` +
+an ordered `segments` list. The validator checks illegal moves, segment
+continuity, narration length, caption overflow, too many animated moves per
+segment, and total duration vs target — before any rendering or TTS spend.
+Rendering emits MP4 + `timeline.json` + `chapters.txt`. See
+[examples/rodrigue-plan.json](examples/rodrigue-plan.json) for a complete
 14-segment, 4½-minute game.
 
 ## Eval bar

@@ -48,6 +48,6 @@ avatar's mouth follows narration loudness per frame.
 
 ## Known limitations
 
-See ROADMAP.md. Headlines: 16:9 + square layouts only; avatar mouth is
-volume-driven, not lip-sync; captions are whole-segment; single-process
-rendering (~1 min render per ~2 min of video); plan authoring is manual/AI.
+See ROADMAP.md. Headlines: avatar mouth is volume-driven, not lip-sync;
+captions are whole-segment; single-process rendering (~1 min render per ~2 min
+of video); plan authoring is manual/AI.

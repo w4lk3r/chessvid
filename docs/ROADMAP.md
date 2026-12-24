@@ -5,7 +5,7 @@ Issues labelled `agent-friendly` mirror this list and are self-contained.
 
 ## Next
 
-- [ ] **Vertical 9:16 layout** (M) — board top, caption/teacher below;
+- [x] **Vertical 9:16 layout** (M) — board top, caption/teacher below;
       Facebook/YouTube Shorts/Reels. Reuse segment data unchanged.
 - [ ] **Engine best-move arrow** (S) — optional second arrow (different
       color) showing Stockfish's best move vs the played move, with eval
