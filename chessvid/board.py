@@ -75,11 +75,19 @@ def resolve_moves(board: chess.Board, move_strs: list[str]) -> tuple[list[AnimMo
     return anim, work
 
 
-def board_at_ply(pgn_text: str, ply: int) -> tuple[chess.Board, dict]:
-    """Board after `ply` half-moves of a PGN (ply 0 = starting position)."""
+def _read_pgn(pgn_text: str) -> chess.pgn.Game:
+    """Reject parser-reported errors rather than using a truncated game."""
     game = chess.pgn.read_game(io.StringIO(pgn_text))
     if game is None:
         raise ValueError("could not parse PGN")
+    if game.errors:
+        raise ValueError(f"could not parse PGN: {game.errors[0]}") from game.errors[0]
+    return game
+
+
+def board_at_ply(pgn_text: str, ply: int) -> tuple[chess.Board, dict]:
+    """Board after `ply` half-moves of a PGN (ply 0 = starting position)."""
+    game = _read_pgn(pgn_text)
     board = game.board()
     moves = list(game.mainline_moves())
     if ply < 0 or ply > len(moves):
@@ -90,7 +98,7 @@ def board_at_ply(pgn_text: str, ply: int) -> tuple[chess.Board, dict]:
 
 
 def pgn_sans(pgn_text: str) -> list[str]:
-    game = chess.pgn.read_game(io.StringIO(pgn_text))
+    game = _read_pgn(pgn_text)
     board = game.board()
     sans = []
     for move in game.mainline_moves():

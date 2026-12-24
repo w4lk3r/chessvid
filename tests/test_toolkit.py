@@ -6,11 +6,32 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import chess
 
-from chessvid.board import board_at_ply, resolve_moves
+from chessvid.board import board_at_ply, pgn_sans, resolve_moves
 from chessvid.plan import Plan
 from chessvid.segment import Segment, estimate_seconds
 
 PGN = open(os.path.join(os.path.dirname(__file__), "..", "examples", "rodrigue.pgn")).read()
+
+
+def test_pgn_helpers_reject_incomplete_parses():
+    # White's second e4 is illegal after the pawn has already moved there.
+    # Request ply 1 so a truncated prefix could otherwise look successful.
+    for text in ("", "1. e4 e5 2. e4 *"):
+        for parse in (pgn_sans, lambda pgn: board_at_ply(pgn, 1)):
+            try:
+                parse(text)
+            except ValueError as exc:
+                assert "PGN" in str(exc)
+            else:
+                raise AssertionError("expected a PGN parse error")
+
+
+def test_pgn_helpers_accept_valid_game():
+    text = '[Event "Example"]\n\n1. e4 e5 *'
+    assert pgn_sans(text) == ["e4", "e5"]
+    board, headers = board_at_ply(text, 1)
+    assert board.peek() == chess.Move.from_uci("e2e4")
+    assert headers["Event"] == "Example"
 
 
 def test_san_and_uci_resolution():
