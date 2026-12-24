@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import os
+from unicodedata import category, east_asian_width
 from dataclasses import dataclass
 
 from PIL import Image, ImageDraw, ImageFont
@@ -133,6 +134,103 @@ def draw_board(img: Image.Image, board_dict: dict, origin=(36, 36), sq: int = 81
     return img
 
 
+def _panel_units(text):
+    # Keep combining accents, emoji modifiers and joined glyphs on their base.
+    unit = ""
+    for ch in text:
+        if unit and not (category(ch).startswith("M") or ch == "\u200d" or
+                         unit.endswith("\u200d") or "\U0001f3fb" <= ch <= "\U0001f3ff"):
+            yield unit
+            unit = ""
+        unit += ch
+    if unit:
+        yield unit
+
+
+def _panel_words(paragraph):
+    """Wrap at whitespace or between East Asian glyphs; keep SAN and closers together."""
+    word, gap = "", False
+    for unit in _panel_units(paragraph):
+        ch = unit[0]
+        if ch.isspace():
+            gap = bool(word)
+            continue
+        if not word:
+            word = unit
+        elif ch in "，。：；、！？）》】」』”’…)!?.,;:]":
+            word += (" " if gap else "") + unit
+        elif gap or east_asian_width(ch) in "WF" or east_asian_width(word[-1]) in "WF":
+            yield word
+            if gap:
+                yield " "
+            word = unit
+        else:
+            word += unit
+        gap = False
+    if word:
+        yield word
+
+
+def _panel_width(d, text, fnt):
+    left, _, right, _ = d.textbbox((0, 0), text, font=fnt)
+    return max(right, d.textlength(text, font=fnt)) - min(0, left)
+
+
+def _panel_lines(d, text, fnt, widths):
+    """Fit text into successive row widths; indicate when a bounded panel ran out."""
+    lines = []
+    cur = ""
+    space = ""
+    def fits(s):
+        return _panel_width(d, s, fnt) <= widths[len(lines)]
+
+    for i, paragraph in enumerate(text.splitlines()):
+        if i:
+            lines.append(cur)
+            cur = space = ""
+        for word in _panel_words(paragraph):
+            if word == " ":
+                space = " " if cur else ""
+                continue
+            if len(lines) == len(widths):
+                return lines, True
+            if fits(cur + space + word):
+                cur += space + word
+            else:
+                if cur:
+                    lines.append(cur)
+                    if len(lines) == len(widths):
+                        return lines, True
+                cur = ""
+                # Only split a word that cannot fit even on its own row.
+                if fits(word):
+                    cur = word
+                else:
+                    for ch in _panel_units(word):
+                        if cur and not fits(cur + ch):
+                            lines.append(cur)
+                            if len(lines) == len(widths):
+                                return lines, True
+                            cur = ""
+                        cur += ch
+            space = ""
+        if len(lines) == len(widths):
+            return lines, True
+    if cur or text:
+        lines.append(cur)
+    return lines, False
+
+
+def _panel_display(lines, clipped, d, fnt, width):
+    if clipped and lines:
+        # Drop whole trailing words rather than fabricate a partial SAN move.
+        parts = list(_panel_words(lines[-1]))
+        while parts and _panel_width(d, "".join(parts).rstrip() + "…", fnt) > width:
+            parts.pop()
+        lines[-1] = "".join(parts).rstrip() + "…"
+    return lines
+
+
 def wrap_text(d, text: str, fnt, max_w: int) -> list[str]:
     lines, cur = [], ""
     for ch in text:
@@ -184,22 +282,51 @@ def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
     px = LESSON_ORIGIN[0] + LESSON_SQ * 8 + 44
     d.text((px, 52), kicker, font=font(CJK_B, 21), fill=theme.accent)
     y = 92
-    for line in wrap_text(d, seg.title, font(CJK_B, 40), LESSON_W - px - 36):
-        d.text((px, y), line, font=font(CJK_B, 40), fill=theme.ink)
-        y += 52
-    y += 6
-    nota_font = font(CJK, 17)
-    for size in (25, 23, 21, 19, 17):
-        nota_font = font(CJK, size)
-        if d.textlength(seg.notation, font=nota_font) <= LESSON_W - px - 64:
+    panel_w = LESSON_W - px - 36
+    inner_w = panel_w - 28
+    note = seg.notation.strip()
+    ceiling = 468  # full-width text must stop before the teacher at y=476
+    for title_size in (40, 34, 28, 22):
+        title_font = font(CJK_B, title_size)
+        title_step = title_size + 12
+        title_cap = (ceiling - y - 6 - (44 if note else 0)) // title_step
+        titles, title_cut = _panel_lines(d, seg.title, title_font, [panel_w] * title_cap)
+        chip_y = y + title_step * len(titles) + 6
+        note_cut = False
+        if note:
+            for size in (25, 23, 21, 19, 17):
+                nota_font = font(CJK, size)
+                step = size + 9
+                cap = 1 + (ceiling - chip_y - 44) // step
+                notes, note_cut = _panel_lines(d, note, nota_font, [inner_w] * cap)
+                if not note_cut and len(notes) == len(note.splitlines()):
+                    break
+        if not title_cut and not note_cut:
             break
-    d.rounded_rectangle([px, y, px + d.textlength(seg.notation, font=nota_font) + 28, y + 44],
-                        10, fill=theme.panel)
-    d.text((px + 14, y + 7), seg.notation, font=nota_font, fill=(250, 248, 240))
-    y += 66
-    for line in wrap_text(d, seg.caption, font(CJK, 30), LESSON_W - px - 36):
-        d.text((px, y), line, font=font(CJK, 30), fill=(52, 62, 58))
-        y += 44
+    for line in _panel_display(titles, title_cut, d, title_font, panel_w):
+        d.text((px, y), line, font=title_font, fill=theme.ink)
+        y += title_step
+    y = chip_y
+    if note:
+        notes = _panel_display(notes, note_cut, d, nota_font, inner_w)
+        chip_w = max(d.textlength(line, font=nota_font) for line in notes) + 28
+        chip_h = 44 + (len(notes) - 1) * step
+        d.rounded_rectangle([px, y, px + chip_w, y + chip_h], 10, fill=theme.panel)
+        for row, line in enumerate(notes):
+            d.text((px + 14, y + 7 + step * row), line, font=nota_font, fill=(250, 248, 240))
+        y += chip_h + 22
+    # Leave the teacher, its pointer and the footer clear. Reflow at smaller
+    # sizes before showing an ellipsis on content too large for a still frame.
+    for size in (30, 26, 22, 18, 16):
+        caption_font = font(CJK, size)
+        step = size + 14
+        positions = range(y, LESSON_H - 56 - step + 1, step)
+        widths = [panel_w if top + step <= 476 else 1012 - px for top in positions]
+        lines, clipped = _panel_lines(d, seg.caption, caption_font, widths)
+        if not clipped:
+            break
+    for top, line in zip(positions, _panel_display(lines, clipped, d, caption_font, widths[-1])):
+        d.text((px, top), line, font=caption_font, fill=(52, 62, 58))
     d.text((px, LESSON_H - 44), f"{seg_idx + 1} / {total}",
            font=font(CJK, 20), fill=(140, 140, 135))
     return img
