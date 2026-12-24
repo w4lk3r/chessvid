@@ -20,8 +20,8 @@ from PIL import ImageDraw
 
 from .board import AnimMove, apply_anim_to_dict, dict_from_board, resolve_moves
 from .clip import draw_moving, ease, moving_pieces
-from .render import (CJK, DEFAULT_THEME, LESSON_H, LESSON_ORIGIN, LESSON_SQ,
-                     LESSON_W, draw_eval_bar, draw_teacher, font, render_lesson_base)
+from .render import (CJK, DEFAULT_THEME, draw_eval_bar, draw_teacher, font,
+                     get_layout, render_lesson_base)
 
 DEFAULT_VOICE_ZH = "avocado_v2:MAI_03_zh_cn_033d776d"  # warm friendly masculine Chinese
 PAD_HEAD, PAD_TAIL = 0.35, 0.55
@@ -123,10 +123,11 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                     voice: str = DEFAULT_VOICE_ZH, language: str = "zh",
                     use_tts: bool = True, audio_dir: str | None = None,
                     teacher: bool = True, eval_bar: bool = False,
-                    eval_depth: int = 16) -> list[dict]:
+                    eval_depth: int = 16, layout: str = "horizontal") -> list[dict]:
     """Render 1..N resolved segments into one MP4. Returns timeline entries
     [{title, notation, caption, start, end, duration}].
     audio_dir: reuse seg{i}.mp3 files from a previous render instead of TTS."""
+    lay = get_layout(layout)
     os.makedirs(workdir, exist_ok=True)
     os.makedirs(os.path.dirname(os.path.abspath(out_mp4)), exist_ok=True)
     sr = 22050
@@ -176,23 +177,26 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                     boards.append(work.copy())
                 seg_scores.append(ev.evaluate_positions(boards))
 
-    # Pre-render one base per move-step; arrows only on the final board state.
-    seg_bases = []
+    # Pre-render one base per move-step + final state; arrows only on final state.
+    seg_bases, seg_final_bases = [], []
     for si, rs in enumerate(resolved):
         board_dict = dict_from_board(rs.start_board)
         bases = []
         for mv in (rs.anim or [None]):
             bases.append((render_lesson_base(
                 rs.seg, board_dict, si, len(resolved), kicker=kicker,
-                show_arrows=not rs.anim), board_dict, mv))
+                show_arrows=not rs.anim, layout=lay.name), board_dict, mv))
             if mv:
                 board_dict = apply_anim_to_dict(board_dict, mv)
         seg_bases.append(bases)
+        seg_final_bases.append(render_lesson_base(
+            rs.seg, board_dict, si, len(resolved), kicker=kicker,
+            show_arrows=True, layout=lay.name))
 
     silent = os.path.join(workdir, "silent.mp4")
     proc = subprocess.Popen(
         ["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24",
-         "-s", f"{LESSON_W}x{LESSON_H}", "-r", str(fps), "-i", "-",
+         "-s", f"{lay.width}x{lay.height}", "-r", str(fps), "-i", "-",
          "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", silent],
         stdin=subprocess.PIPE)
     timeline, t_global = [], 0.0
@@ -219,16 +223,12 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                 elif a <= t < b:
                     step, anim_prog = k, (t - a) / (b - a)
             if step >= len(seg_bases[si]):
-                _base, board_dict, mv = seg_bases[si][-1]
-                if mv:
-                    board_dict = apply_anim_to_dict(board_dict, mv)
-                frame = render_lesson_base(rs.seg, board_dict, si, len(resolved),
-                                           kicker=kicker, show_arrows=True)
+                frame = seg_final_bases[si].copy()
             else:
                 base, board_dict, mv = seg_bases[si][step]
                 frame = base.copy()
                 if anim_prog is not None and mv:
-                    draw_moving(frame, LESSON_ORIGIN, LESSON_SQ,
+                    draw_moving(frame, lay.board_origin, lay.sq,
                                 moving_pieces(board_dict, mv, anim_prog))
             if seg_scores is not None:
                 scores = seg_scores[si]
@@ -239,15 +239,18 @@ def render_segments(resolved: list[ResolvedSegment], out_mp4: str, workdir: str,
                 else:
                     cur = scores[min(step, len(scores) - 1)]
                     frac, lab = cur.win_prob, cur.label
-                draw_eval_bar(frame, 4, LESSON_ORIGIN[1], 27, LESSON_SQ * 8, frac, lab)
+                draw_eval_bar(frame, lay.eval_x, lay.eval_y, lay.eval_w,
+                              lay.eval_h, frac, lab)
             d = ImageDraw.Draw(frame)
             if teacher:
-                draw_teacher(d, LESSON_W - 128, LESSON_H - 178, loudness(t_global + t))
-                d.text((LESSON_W - 128, LESSON_H - 38), "Muse 老师",
-                       font=font(CJK, 20), anchor="mm", fill=(110, 110, 105))
+                draw_teacher(d, lay.teacher_cx, lay.teacher_cy, loudness(t_global + t))
+                d.text((lay.teacher_cx, lay.teacher_label_y), "Muse 老师",
+                       font=font(CJK, lay.teacher_label_size), anchor="mm",
+                       fill=(110, 110, 105))
             prog = (t_global + t) / total if total else 0
-            d.rectangle([0, LESSON_H - 8, LESSON_W, LESSON_H], fill=(225, 218, 200))
-            d.rectangle([0, LESSON_H - 8, LESSON_W * prog, LESSON_H],
+            d.rectangle([0, lay.height - lay.progress_h, lay.width, lay.height],
+                        fill=(225, 218, 200))
+            d.rectangle([0, lay.height - lay.progress_h, lay.width * prog, lay.height],
                         fill=DEFAULT_THEME.accent)
             proc.stdin.write(frame.convert("RGB").tobytes())
         t_global += dur

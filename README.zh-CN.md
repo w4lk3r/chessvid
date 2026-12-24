@@ -33,8 +33,9 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
   --label "12.Nd5!! exd5 13.exd5+ Ne5" --highlights d5 --arrows c3d5 \
   --eval-bar --out nd5.gif
 
-# Layer 2：单个带讲解片段
+# Layer 2：单个带讲解片段（默认 16:9 横屏，--layout vertical 输出 1080×1920 竖屏）
 ./chessvid.sh segment examples/nd5-segment.json --eval-bar --out segment.mp4
+./chessvid.sh segment examples/nd5-segment.json --silent --eval-bar --layout vertical --out short.mp4
 
 # Layer 3：校验整局计划，再渲染
 ./chessvid.sh validate examples/rodrigue-plan.json
@@ -46,7 +47,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - 每段一个想法；`spoken` 给耳朵（坐标念中文，如 d5 念“d 五”，80–110 字 ≈ 18–22 秒），
   `caption` 给眼睛（保留棋谱记号原文），两者分开写，不要合并。
 - `moves` 支持 UCI 或 SAN，王车易位写 `O-O`。
-- Plan = `meta` + `pgn`/`fen` + 有序段落；校验器查非法着法、连续性、配音长度、
+- Plan = `meta`（支持 `"layout": "vertical"` 9:16 竖屏或默认 `"horizontal"` 16:9 横屏）+
+  `pgn`/`fen` + 有序段落；校验器查非法着法、连续性、配音长度、
   字幕溢出、总时长偏差，渲染产出 MP4 + `timeline.json` + `chapters.txt`。
 
 ## 评估条

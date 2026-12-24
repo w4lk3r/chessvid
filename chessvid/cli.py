@@ -54,8 +54,10 @@ def cmd_segment(args) -> int:
     workdir = args.workdir or (os.path.splitext(args.out)[0] + "_work")
     timeline = render_segments([rs], args.out, workdir, use_tts=not args.silent,
                                teacher=not args.no_teacher,
-                               eval_bar=args.eval_bar, eval_depth=args.eval_depth)
-    print(json.dumps({"path": args.out, "timeline": timeline}, ensure_ascii=False))
+                               eval_bar=args.eval_bar, eval_depth=args.eval_depth,
+                               layout=args.layout)
+    print(json.dumps({"path": args.out, "layout": args.layout,
+                      "timeline": timeline}, ensure_ascii=False))
     return 0
 
 
@@ -74,11 +76,13 @@ def cmd_plan(args) -> int:
         print(json.dumps(report, ensure_ascii=False), file=sys.stderr)
         return 1
     workdir = args.workdir or (os.path.splitext(args.out)[0] + "_work")
+    layout = args.layout or plan.meta.get("layout", "horizontal")
     timeline = plan.render(args.out, workdir, use_tts=not args.silent,
                            audio_dir=args.audio_dir,
                            eval_bar=True if args.eval_bar else plan.meta.get("eval_bar", False),
-                           eval_depth=args.eval_depth)
-    print(json.dumps({"path": args.out, "segments": len(timeline),
+                           eval_depth=args.eval_depth,
+                           layout=layout)
+    print(json.dumps({"path": args.out, "layout": layout, "segments": len(timeline),
                       "seconds": timeline[-1]["end"] if timeline else 0,
                       "chapters": os.path.join(workdir, "chapters.txt")},
                      ensure_ascii=False))
@@ -114,6 +118,8 @@ def main(argv=None) -> int:
     s.add_argument("--workdir", default="")
     s.add_argument("--eval-bar", action="store_true")
     s.add_argument("--eval-depth", type=int, default=16)
+    s.add_argument("--layout", choices=("horizontal", "vertical"), default="horizontal",
+                   help="16:9 horizontal (1280x720) or 9:16 vertical (1080x1920)")
     s.set_defaults(fn=cmd_segment)
 
     v = sub.add_parser("validate", help="Layer 3: validate a plan without rendering")
@@ -129,6 +135,8 @@ def main(argv=None) -> int:
     pl.add_argument("--workdir", default="")
     pl.add_argument("--eval-bar", action="store_true")
     pl.add_argument("--eval-depth", type=int, default=16)
+    pl.add_argument("--layout", choices=("horizontal", "vertical"), default=None,
+                    help="16:9 horizontal (1280x720) or 9:16 vertical (1080x1920)")
     pl.set_defaults(fn=cmd_plan)
 
     args = p.parse_args(argv)

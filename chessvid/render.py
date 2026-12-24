@@ -169,18 +169,162 @@ def draw_teacher(d, cx: int, cy: int, mouth_open: float, theme=DEFAULT_THEME):
 
 LESSON_W, LESSON_H = 1280, 720
 LESSON_ORIGIN, LESSON_SQ = (36, 36), 81
+VERT_W, VERT_H = 1080, 1920
+VERT_ORIGIN, VERT_SQ = (76, 84), 116
+
+
+@dataclass(frozen=True)
+class LessonLayout:
+    """Geometry for a lesson video frame (16:9 horizontal or 9:16 vertical)."""
+    name: str
+    width: int
+    height: int
+    board_origin: tuple[int, int]
+    sq: int
+    eval_x: int
+    eval_y: int
+    eval_w: int
+    eval_h: int
+    teacher_cx: int
+    teacher_cy: int
+    teacher_label_y: int
+    teacher_label_size: int
+    progress_h: int
+
+
+LAYOUTS: dict[str, LessonLayout] = {
+    "horizontal": LessonLayout(
+        name="horizontal",
+        width=LESSON_W,
+        height=LESSON_H,
+        board_origin=LESSON_ORIGIN,
+        sq=LESSON_SQ,
+        eval_x=4,
+        eval_y=LESSON_ORIGIN[1],
+        eval_w=27,
+        eval_h=LESSON_SQ * 8,
+        teacher_cx=LESSON_W - 128,
+        teacher_cy=LESSON_H - 178,
+        teacher_label_y=LESSON_H - 38,
+        teacher_label_size=20,
+        progress_h=8,
+    ),
+    "vertical": LessonLayout(
+        name="vertical",
+        width=VERT_W,
+        height=VERT_H,
+        board_origin=VERT_ORIGIN,
+        sq=VERT_SQ,
+        eval_x=22,
+        eval_y=VERT_ORIGIN[1],
+        eval_w=40,
+        eval_h=VERT_SQ * 8,
+        teacher_cx=VERT_W - 148,
+        teacher_cy=VERT_H - 216,
+        teacher_label_y=VERT_H - 68,
+        teacher_label_size=22,
+        progress_h=10,
+    ),
+}
+
+
+def get_layout(layout: str = "horizontal") -> LessonLayout:
+    if layout not in LAYOUTS:
+        valid = ", ".join(sorted(LAYOUTS))
+        raise ValueError(f"unknown layout {layout!r}; expected one of: {valid}")
+    return LAYOUTS[layout]
+
+
+def _wrap_tokens(d, text: str, fnt, max_w: int) -> list[str]:
+    """Wrap whitespace-delimited notation tokens before falling back to char wrap."""
+    words = text.split()
+    if not words:
+        return []
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        if cur and d.textlength(cand, font=fnt) > max_w:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = cand
+        if d.textlength(cur, font=fnt) > max_w:
+            wrapped = wrap_text(d, cur, fnt, max_w)
+            lines.extend(wrapped[:-1])
+            cur = wrapped[-1]
+    if cur:
+        lines.append(cur)
+    return lines
 
 
 def render_lesson_base(seg, board_dict, seg_idx: int, total: int,
                        kicker: str = "国际象棋老师 · 局面讲解",
-                       show_arrows: bool = True, theme: Theme = DEFAULT_THEME) -> Image.Image:
-    """1280x720 lesson frame: board left, title/notation/caption right.
-    Teacher + progress bar are drawn per frame by the segment renderer."""
-    img = Image.new("RGBA", (LESSON_W, LESSON_H), theme.bg + (255,))
-    draw_board(img, board_dict, LESSON_ORIGIN, LESSON_SQ,
+                       show_arrows: bool = True, theme: Theme = DEFAULT_THEME,
+                       layout: str = "horizontal") -> Image.Image:
+    """Lesson frame: 1280x720 (board left, text right) or 1080x1920 (board top,
+    text/teacher below). Teacher + progress bar are drawn per frame by segment.py."""
+    lay = get_layout(layout)
+    img = Image.new("RGBA", (lay.width, lay.height), theme.bg + (255,))
+    draw_board(img, board_dict, lay.board_origin, lay.sq,
                highlights=seg.highlights,
                arrows=seg.arrows if show_arrows else (), theme=theme)
     d = ImageDraw.Draw(img)
+
+    if lay.name == "vertical":
+        px = lay.board_origin[0]
+        max_w = lay.sq * 8
+        y = lay.board_origin[1] + lay.sq * 8 + 40
+        d.text((px, y), kicker, font=font(CJK_B, 26), fill=theme.accent)
+        y += 46
+        title_font = font(CJK_B, 48)
+        title_lines = wrap_text(d, seg.title, title_font, max_w)
+        if len(title_lines) > 2:
+            title_font = font(CJK_B, 40)
+            title_lines = wrap_text(d, seg.title, title_font, max_w)
+        title_step = int(title_font.size * 1.3)
+        for line in title_lines:
+            d.text((px, y), line, font=title_font, fill=theme.ink)
+            y += title_step
+        if seg.notation and seg.notation.strip():
+            y += 10
+            nota_max_w = max_w - 36
+            nota_font = font(CJK, 17)
+            for size in (30, 27, 24, 21, 19, 17):
+                nota_font = font(CJK, size)
+                if d.textlength(seg.notation, font=nota_font) <= nota_max_w:
+                    break
+            nota_lines = ([seg.notation]
+                          if d.textlength(seg.notation, font=nota_font) <= nota_max_w
+                          else _wrap_tokens(d, seg.notation, nota_font, nota_max_w))
+            line_step = nota_font.size + 12
+            pill_w = min(max_w, max(d.textlength(ln, font=nota_font) for ln in nota_lines) + 36)
+            pill_h = 16 + len(nota_lines) * line_step
+            d.rounded_rectangle([px, y, px + pill_w, y + pill_h], 12, fill=theme.panel)
+            ty = y + 8 + line_step / 2
+            for ln in nota_lines:
+                d.text((px + 18, ty), ln, font=nota_font, anchor="lm", fill=(250, 248, 240))
+                ty += line_step
+            y += pill_h + 26
+        else:
+            y += 16
+        caption_ceiling = lay.teacher_cy - 76
+        cap_font = font(CJK, 36)
+        cap_lines = wrap_text(d, seg.caption, cap_font, max_w)
+        cap_step = 52
+        for size in (36, 33, 30, 27, 24):
+            cap_font = font(CJK, size)
+            cap_step = int(size * 1.45)
+            cap_lines = wrap_text(d, seg.caption, cap_font, max_w)
+            if y + len(cap_lines) * cap_step <= caption_ceiling:
+                break
+        for line in cap_lines:
+            d.text((px, y), line, font=cap_font, fill=(52, 62, 58))
+            y += cap_step
+        d.text((px, lay.height - 72), f"{seg_idx + 1} / {total}",
+               font=font(CJK, 24), fill=(140, 140, 135))
+        return img
+
     px = LESSON_ORIGIN[0] + LESSON_SQ * 8 + 44
     d.text((px, 52), kicker, font=font(CJK_B, 21), fill=theme.accent)
     y = 92

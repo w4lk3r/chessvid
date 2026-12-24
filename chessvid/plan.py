@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import chess
 
 from .board import board_at_ply
+from .render import LAYOUTS
 from .segment import (ResolvedSegment, Segment, estimate_seconds, render_segments,
                       resolve_segment)
 
@@ -64,11 +65,14 @@ class Plan:
         """Macro checks before spending render/TTS time."""
         errors, warnings = [], []
         language = self.meta.get("language", "zh")
+        layout = self.meta.get("layout", "horizontal")
+        if layout not in LAYOUTS:
+            errors.append(f"unknown meta.layout {layout!r} (expected one of: {', '.join(sorted(LAYOUTS))})")
         try:
             resolved, cont_warnings = self.resolve()
             warnings += cont_warnings
         except ValueError as e:
-            return {"ok": False, "errors": [str(e)], "warnings": warnings,
+            return {"ok": False, "errors": errors + [str(e)], "warnings": warnings,
                     "segments": len(self.segments), "est_seconds": 0}
         est = 0.0
         for i, rs in enumerate(resolved):
@@ -104,6 +108,7 @@ class Plan:
             teacher=self.meta.get("teacher", True),
             eval_bar=kwargs.pop("eval_bar", self.meta.get("eval_bar", False)),
             eval_depth=kwargs.pop("eval_depth", self.meta.get("eval_depth", 16)),
+            layout=kwargs.pop("layout", self.meta.get("layout", "horizontal")),
             **kwargs)
         with open(os.path.join(workdir, "timeline.json"), "w") as f:
             json.dump(timeline, f, ensure_ascii=False, indent=2)

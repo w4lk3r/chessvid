@@ -87,6 +87,78 @@ def test_evaluator_cache_and_stockfish():
     assert s1.label == s2.label and -100 < (s1.cp or 0) < 200, s1
     assert os.path.exists(cache)
 
+
+def test_vertical_layout_geometry_and_validation():
+    from chessvid.board import dict_from_board
+    from chessvid.render import DEFAULT_THEME, VERT_H, VERT_ORIGIN, VERT_W, get_layout, render_lesson_base
+
+    try:
+        get_layout("diagonal")
+        raise AssertionError("expected ValueError for unknown layout")
+    except ValueError:
+        pass
+
+    bad_plan = Plan(meta={"layout": "square"}, fen=chess.STARTING_FEN,
+                    segments=[Segment(title="t", moves=["e2e4"])])
+    bad_report = bad_plan.validate()
+    assert not bad_report["ok"] and any("meta.layout" in e for e in bad_report["errors"])
+
+    good_plan = Plan(meta={"layout": "vertical"}, fen=chess.STARTING_FEN,
+                     segments=[Segment(title="t", moves=["e2e4"])])
+    assert good_plan.validate()["ok"]
+
+    # Stress-test vertical text fit with multi-line notation + long caption
+    board, _ = board_at_ply(PGN, 22)
+    long_seg = Segment(
+        title="12.Nd5!! 位置性弃马与中心突破",
+        notation="35.Bh6 Rd8 36.Bd5 Ba4 37.b3 Bxb3 38.Bxb3 Rxb3 39.Bg5 Rc3 40.Rd5 f6 41.Bxf6 1-0 (extra variation Moves)",
+        caption="12.Nd5!! exd5 13.exd5+ Ne5。位置性弃子：暂时少子，买的是黑王留中心、中心线打开与通路兵 d5→d7 的长期主动权。",
+        highlights=["d5"],
+        arrows=[("c3", "d5")],
+    )
+    frame = render_lesson_base(long_seg, dict_from_board(board), 5, 14, layout="vertical")
+    assert frame.size == (VERT_W, VERT_H)
+    # Right margin outside board alignment must stay untouched (no horizontal overflow)
+    bg_rgba = DEFAULT_THEME.bg + (255,)
+    right_x = VERT_W - VERT_ORIGIN[0] + 8
+    for y in range(1040, 1620, 4):
+        assert frame.getpixel((right_x, y)) == bg_rgba, f"overflow pixel at ({right_x}, {y})"
+
+
+def test_vertical_segment_mp4_render():
+    import json
+    import shutil
+    import subprocess
+    import tempfile
+    from chessvid.cli import main
+
+    if not shutil.which("ffmpeg"):
+        print("skip: no ffmpeg")
+        return
+    tmp = tempfile.mkdtemp()
+    spec_path = os.path.join(tmp, "short-seg.json")
+    with open(spec_path, "w") as f:
+        json.dump({
+            "title": "12.Nd5!! 弃马",
+            "notation": "12.Nd5!! exd5",
+            "spoken": "第十二步，马跳 d 五！",
+            "caption": "12.Nd5!! exd5：位置性弃子。",
+            "fen": "r3kb1r/1bqp1ppp/ppn1p3/8/4P3/2N5/PPP2PPP/R1BQRBK1 w kq - 3 12",
+            "moves": ["c3d5", "e6d5"],
+            "highlights": ["d5"],
+            "arrows": [["c3", "d5"]],
+        }, f, ensure_ascii=False)
+    out_mp4 = os.path.join(tmp, "vert.mp4")
+    rc = main(["segment", spec_path, "--silent", "--layout", "vertical", "--out", out_mp4])
+    assert rc == 0 and os.path.getsize(out_mp4) > 0
+    if shutil.which("ffprobe"):
+        dims = subprocess.check_output([
+            "ffprobe", "-v", "error", "-select_streams", "v:0",
+            "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", out_mp4
+        ]).decode().strip()
+        assert dims == "1080x1920", dims
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
