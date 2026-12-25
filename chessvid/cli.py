@@ -15,7 +15,9 @@ import os
 import sys
 
 import chess
+import chess.engine
 
+from .analyze import analyze_pgn, summary
 from .board import board_at_ply, pgn_sans
 from .clip import render_clip
 from .plan import Plan
@@ -24,6 +26,21 @@ from .segment import Segment, render_segments, resolve_segment
 
 def _split(s: str) -> list[str]:
     return [x for x in (s or "").replace(",", " ").split() if x]
+
+
+def cmd_analyze(args) -> int:
+    cache_path = os.path.join(args.workdir, "eval-cache.json")
+    try:
+        if os.path.exists(cache_path) and os.path.samefile(args.pgn, cache_path):
+            raise ValueError("PGN and evaluation cache must be different files")
+        with open(args.pgn, encoding="utf-8-sig") as f:
+            text = f.read()
+        report = analyze_pgn(text, depth=args.eval_depth, cache_path=cache_path)
+    except (ValueError, OSError, RuntimeError, chess.engine.EngineError) as exc:
+        print(f"analyze: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(report, indent=2) if args.json else summary(report))
+    return 0
 
 
 def cmd_clip(args) -> int:
@@ -107,6 +124,13 @@ def cmd_plan(args) -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="chessvid", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    a = sub.add_parser("analyze", help="find eval swings and sacrifice candidates in a PGN")
+    a.add_argument("pgn")
+    a.add_argument("--eval-depth", type=int, default=16)
+    a.add_argument("--workdir", default=".", help="directory for eval-cache.json")
+    a.add_argument("--json", action="store_true", help="include every ply as JSON")
+    a.set_defaults(fn=cmd_analyze)
 
     c = sub.add_parser("clip", help="Layer 1: few moves as GIF/MP4 board animation")
     c.add_argument("--fen", default="")

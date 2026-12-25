@@ -57,6 +57,17 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 一支视频内所有局面**同深度**评估（不同深度数字混比是评估条说谎的根源），
 条长用 Lichess 胜率公式，按 FEN+深度缓存，将杀显示 M3 / 1-0。
 
+## 查找转折点
+
+`./chessvid.sh analyze examples/rodrigue.pgn` 列出第一局主线中胜率变化最大的五个
+回合（按半回合计算）、失误和可能的弃子。用 `--eval-depth` 统一设置搜索深度
+（默认 16），用 `--workdir` 指定存放 `eval-cache.json` 的目录（默认当前目录）。
+
+`--json` 输出每个半回合的着法、UCI、着法前后的白方评估、白方胜率变化和走棋方的
+胜率损失（单位为百分点）。三个列表中的编号从 1 开始，对应 `plies`。损失至少
+10 个百分点算作失误。马、象、车或后走到可以被价值更低的棋子合法吃掉的位置时，
+扣除本步吃到的子力后仍可能亏子的着法会被标为弃子候选，是否有意弃子需结合后续判断。
+
 ## 配音（TTS）
 
 可插拔：`export CHESSVID_TTS_CMD="my-tts --voice {voice} --out {output}"`，

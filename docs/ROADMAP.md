@@ -12,7 +12,7 @@ Issues labelled `agent-friendly` mirror this list and are self-contained.
       delta in the notation chip. `EvalScore.bestmove` already captured.
 - [ ] **TTS adapters** (S each) — edge-tts, Piper, OpenAI, ElevenLabs as
       documented `CHESSVID_TTS_CMD` recipes or small wrapper scripts.
-- [ ] **Eval-swing report** (S) — `chessvid analyze game.pgn` → per-ply
+- [x] **Eval-swing report** (S) — `chessvid analyze game.pgn` → per-ply
       evals + biggest swings; the raw material for automatic planning.
 - [ ] **Automatic segment planning** (L) — PGN + engine swings + sacrifice
       detection → draft Plan JSON with question/reveal structure; human/AI

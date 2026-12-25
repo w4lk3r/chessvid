@@ -109,6 +109,29 @@ Design rules, learned the hard way:
 - Stockfish is found via `$CHESSVID_STOCKFISH`, `PATH`, or common install
   locations.
 
+## Find turning points before planning a video
+
+```bash
+./chessvid.sh analyze examples/rodrigue.pgn
+./chessvid.sh analyze examples/rodrigue.pgn --eval-depth 16 --json > swings.json
+```
+
+The summary lists the five largest nonzero swings, blunders and possible
+sacrifices in the first game's main line. Stockfish evaluates the starting
+position and every ply at one depth (default 16). Reuse `eval-cache.json` in
+the current directory or pass `--workdir DIR` to keep a separate cache.
+
+With `--json`, the three lists contain one-based ply numbers into `plies`.
+Each row gives the numbered move, UCI, White's scores before and after,
+the signed change in White's win probability (`white_change_pp`) and the
+mover's loss (`loss_pp`), both in percentage points. A loss of at least
+10 points counts as a blunder. The ranking can change with engine and depth.
+
+A sacrifice candidate is a move offering a knight, bishop, rook or queen
+to a cheaper legal capture, after subtracting material won on the move.
+This can flag a declined offer or a hanging piece. Check the continuation
+before narrating intent or soundness.
+
 ## Narration (TTS)
 
 TTS is pluggable. Set a command template; narration text arrives on stdin:

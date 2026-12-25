@@ -245,6 +245,124 @@ def test_eval_label_near_zero():
 
 
 
+def test_analyze_cli_cached_swings():
+    import contextlib
+    import io
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from chessvid.cli import main
+    from chessvid.eval import EvalScore
+
+    # Fixed scores make both sides' losses reproducible across engine versions.
+    with tempfile.TemporaryDirectory() as tmp:
+        pgn = Path(tmp) / "game.pgn"
+        pgn.write_text("1. e4 e5 2. Nf3 *")
+        cache = {}
+        for ply, cp in enumerate([0, -200, 300, 300]):
+            board, _ = board_at_ply(pgn.read_text(), ply)
+            cache[f"{board.fen()}|d8"] = EvalScore(cp=cp, depth=8).to_dict()
+            cache[f"{board.fen()}|d9"] = EvalScore(cp=0, depth=9).to_dict()
+        (Path(tmp) / "eval-cache.json").write_text(json.dumps(cache))
+        args = ["analyze", str(pgn), "--workdir", tmp, "--eval-depth", "8"]
+        with patch("chessvid.eval.Evaluator._engine_or_raise", side_effect=AssertionError):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert main(args + ["--json"]) == 0
+            report = json.loads(out.getvalue())
+            assert report["depth"] == 8
+            assert report["biggest_swings"] == [2, 1]
+            assert report["blunders"] == [1, 2]
+            assert [p["move"] for p in report["plies"]] == ["1.e4", "1...e5", "2.Nf3"]
+            assert [p["after"]["cp"] for p in report["plies"]] == [-200, 300, 300]
+            assert report["plies"][0]["white_change_pp"] < 0
+            assert report["plies"][1]["white_change_pp"] > 0
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                assert main(args) == 0
+            assert "1...e5" in out.getvalue() and "Blunders" in out.getvalue()
+
+
+def test_analyze_sacrifice_and_legal_replies():
+    from chessvid.analyze import _offers_material
+
+    board, _ = board_at_ply(PGN, 22)
+    assert _offers_material(board, board.parse_san("Nd5"))
+    assert board_at_ply(PGN, 22)[0] == board
+    # A pinned pawn cannot take the knight on d5.
+    pinned = chess.Board("4k3/8/4p3/8/8/2N5/8/K3R3 w - - 0 1")
+    assert not _offers_material(pinned, pinned.parse_san("Nd5"))
+    trade = chess.Board("4k3/8/4p3/3n4/8/2N5/8/K7 w - - 0 1")
+    assert not _offers_material(trade, trade.parse_san("Nxd5"))
+
+
+def test_analyze_black_start_and_mate():
+    import json
+    import tempfile
+    from pathlib import Path
+    from chessvid.analyze import analyze_pgn
+    from chessvid.eval import EvalScore
+
+    board = chess.Board()
+    for san in ("f3", "e5", "g4"):
+        board.push_san(san)
+    pgn = f'[SetUp "1"]\n[FEN "{board.fen()}"]\n\n2... Qh4# 0-1'
+    # Seed only the starting positions. Terminal scores come from the evaluator.
+    with tempfile.TemporaryDirectory() as tmp:
+        cache = Path(tmp) / "eval-cache.json"
+        cache.write_text(json.dumps({f"{board.fen()}|d8": EvalScore(cp=0, depth=8).to_dict()}))
+        report = analyze_pgn(pgn, depth=8, cache_path=str(cache))
+        assert report["plies"][0]["move"] == "2...Qh4#"
+        assert report["plies"][0]["after"]["checkmate"]
+        assert report["plies"][0]["white_change_pp"] == -50
+        assert report["blunders"] == []
+
+        fen = "7k/8/5K2/8/8/8/8/6Q1 w - - 0 1"
+        cache.write_text(json.dumps({f"{fen}|d8": EvalScore(mate=1, depth=8).to_dict()}))
+        stalemate = f'[SetUp "1"]\n[FEN "{fen}"]\n\n1. Qg6 1/2-1/2'
+        report = analyze_pgn(stalemate, depth=8, cache_path=str(cache))
+        assert report["plies"][0]["after"]["cp"] == 0
+        assert report["blunders"] == [1]
+
+
+def test_analyze_cli_failure_messages():
+    import contextlib
+    import io
+    import json
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from chessvid.cli import main
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pgn = Path(tmp) / "game.pgn"
+        pgn.write_text("1. d4 *")
+        cache = Path(tmp) / "eval-cache.json"
+        args = ["analyze", str(pgn), "--workdir", tmp, "--json"]
+        with patch("chessvid.eval.find_stockfish", return_value=None):
+            for data, expected in [(None, "Stockfish not found"),
+                                   ({"cp": 10, "depth": 9}, "wrong depth")]:
+                if data is not None:
+                    cache.write_text(json.dumps({f"{chess.STARTING_FEN}|d16": data}))
+                err, out = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+                    assert main(args) == 1
+                assert expected in err.getvalue()
+                assert not out.getvalue()
+
+
+def test_analyze_rejects_invalid_input():
+    from chessvid.analyze import analyze_pgn
+
+    for pgn, depth in [("1. e4 e5 2. e5 *", 8), ("*", 8), ("1. e4 *", 0)]:
+        try:
+            analyze_pgn(pgn, depth=depth)
+        except ValueError:
+            continue
+        raise AssertionError("invalid game or depth accepted")
+
+
 if __name__ == "__main__":
     for name, fn in sorted(globals().items()):
         if name.startswith("test_"):
